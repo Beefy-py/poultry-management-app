@@ -7,13 +7,21 @@
     "development": {
       "developmentClient": true,
       "distribution": "internal",
+      "channel": "dev",
+      "env": {
+        "APP_VARIANT": "development"
+      },
       "android": {
         "buildType": "apk",
         "gradleCommand": ":app:assembleDebug"
       }
     },
-    "preview": {
+    "production": {
       "distribution": "internal",
+      "channel": "main",
+      "env": {
+        "APP_VARIANT": "production"
+      },
       "android": {
         "buildType": "apk"
       }

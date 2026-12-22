@@ -39,7 +39,9 @@ when there is a connection.
 ## File tree
 
 ```
-app.json, eas.json, package.json, tsconfig.json
+app.json               the production app
+app.config.js          turns it into the dev app unless APP_VARIANT=production
+eas.json, package.json, tsconfig.json
 src/app/
   _layout.tsx            root stack: open DB, load cached config, start sync triggers
   (tabs)/_layout.tsx     the three tabs, with the floating tab bar
@@ -68,7 +70,17 @@ assets/fonts/            Geist (OFL) and the icon fonts (Phosphor, MIT)
 
 ## Run it
 
-This app lives in the `poultry-activity-logger` Expo project (package `com.beefypy.poultryactivitylogger`).
+This app lives in the `poultry-activity-logger` Expo project. There are two versions, and both fit on one phone:
+
+| | Production | Development |
+|---|---|---|
+| Name | Poultry Rounds | Dev Poultry |
+| Icon | amber egg on black | black "DEV" egg on amber stripes |
+| Package | `com.beefypy.poultryactivitylogger` | `com.beefypy.poultryactivitylogger.dev` |
+| Built by | `eas build --profile production` | `npx expo run:android`, or `--profile development` |
+
+Each has its own rounds, URL and token. Both send to whatever URL is set in their Settings.
+
 
 ```bash
 npm install
@@ -78,15 +90,35 @@ npx tsc --noEmit                 # type check
 ```
 
 `android/` is generated and git-ignored, but on this PC it holds a hand-made `local.properties` that the Windows build
-needs. Don't delete it or run `prebuild --clean`.
+needs. Don't delete it or run `prebuild --clean`. It holds the dev app, so native changes in the config must also be
+made there; EAS makes its own copy from the config.
 
 ### Internal APK
 
 ```bash
-npx eas-cli@latest build --profile preview --platform android
+npx eas-cli@latest build --profile production --platform android
 ```
 
 Bump `expo.version` in `app.json` for each new APK installed over an old one.
+
+### Updates without a new install
+
+`expo-updates` lets an installed app fetch new code by itself. The app looks for an update when it starts, downloads it
+in the background and uses it the next time it starts, so an update never slows down opening the app offline.
+
+```bash
+npm run update:main              # production app, channel "main"
+npm run update:dev               # channel "dev"; open it in the dev app from its Extensions tab
+```
+
+This covers changes in `src/` and `assets/fonts`. These need a new build instead:
+
+- a library with native code was added, removed or upgraded (an Expo SDK upgrade counts);
+- the app name, icon, splash, permissions or anything else native in `app.json` / `app.config.js` changed.
+
+For those, bump `expo.version` first. An app only takes updates made for its own version, so the bump keeps new code away
+from old builds that can't run it. In the local `android/` folder, bump `versionName` in `app/build.gradle` and
+`expo_runtime_version` in `app/src/main/res/values/strings.xml` to the same number.
 
 ### Backend checklist (no code changes)
 
@@ -96,13 +128,13 @@ Bump `expo.version` in `app.json` for each new APK installed over an old one.
 
 ## Test plan
 
-Run these on the phone with the preview APK (or the dev build). Keep the Rounds sheet open on the PC.
+Run these on the phone with the production APK (or the dev build). Keep the Rounds sheet open on the PC.
 
 | # | Test | Steps | Expected |
 |---|---|---|---|
 | 1 | First launch offline | Fresh install, airplane mode on, open app | "No lists yet" + offline banner. After Test connection online once, the form works in airplane mode, also after a restart. |
 | 2 | Airplane mode | Airplane on. Save 2 rounds. Kill the app. Reboot the phone. Open the app | Both rounds in History as "Waiting", header shows "2 waiting". Airplane off → both sent within seconds, oldest first; Rounds sheet has 2 rows, Daily Log updated. |
-| 3 | Draft survives a crash | Fill half a round, swipe the app away (or `adb shell am force-stop com.beefypy.poultryactivitylogger`) | Reopen: the half round is still there. |
+| 3 | Draft survives a crash | Fill half a round, swipe the app away (or `adb shell am force-stop com.beefypy.poultryactivitylogger`, plus `.dev` for the dev app) | Reopen: the half round is still there. |
 | 4 | Kill during a send | Save a round online, kill the app within ~1 s (Apps Script takes several seconds) | On reopen it is sent (again). The sheet has **one** row for that ID; History shows "Sent" (status may read "Done …" from the duplicate answer). |
 | 5 | Duplicate send | Open a sent round's ID; in Apps Script, POST the same body twice (or use test 4) | Second answer has `duplicate: true`; app shows "Sent"; no second row. |
 | 6 | Bad token | Settings → change one character of the token → Save. Save a round online | Round stays "Waiting", red banner "Server refused the token". Fix the token → Test connection → round is sent. |
