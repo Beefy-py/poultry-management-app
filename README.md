@@ -1,56 +1,114 @@
-# Welcome to your Expo app 👋
+# Poulty Rounds
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Offline-first Android app (Expo SDK 58, React Native 0.88, Expo Router, TypeScript) for logging the twice-daily
+poultry round. Rounds are saved to SQLite on the phone first and sent to the existing Google Apps Script web app
+when there is a connection.
 
-## Get started
+## Plan (decisions in short)
 
-1. Install dependencies
+- **Storage first, network second.** Save writes the round to SQLite (`synchronous = FULL`, WAL) and returns.
+  Sending is a separate loop that reads the queue. Saving never waits for the network.
+- **The id is made when the round is opened, not when it's sent.** The draft carries a UUID (`expo-crypto`). That id
+  becomes the round id, so a crash between "saved to queue" and "form cleared" can't create a second round, and every
+  retry posts the same id (the server de-duplicates on `ID`).
+- **A round stays `pending` until the server says ok.** If the app is killed mid-request the row is still pending and
+  goes again on next start; the server answers `duplicate: true`, which counts as sent.
+- **Three kinds of failure:**
+  - network / timeout / HTML page / HTTP 5xx → stays `pending`, one retry timer for the whole queue: 5 s → 15 s → 30 s → 1 m → 2 m → 5 m → 10 m.
+    App start, return to the foreground, network back, and saving a round all try again at once;
+  - `{ ok: false, error: "bad token" }` → round stays `pending`, sending stops, red banner "Server refused the token";
+    fixing the token in Settings (Test connection) or "Send now" resumes;
+  - other `{ ok: false }` → `error` ("Refused"), can be edited and sent again;
+  - `ok: true` with status `ERROR…` → `error` ("Server error"); the sheet has the round, so it's read-only. "Check
+    status again" re-posts the same id and picks up the new status after the `Processed` cell is fixed.
+- **Form is built from the cached config** (`feedLines`, `tanks`, `eggLines`, `cells`, `fields`). Form values are
+  keyed by the exact server field names; `toAnswers` drops empty fields, sends numbers as numbers, and only sends keys
+  that are in `config.fields`.
+- **Draft autosave**: every change is written to SQLite (300 ms debounce) and flushed when the app goes to the
+  background. An untouched draft older than 30 minutes gets a fresh date and start time.
+- **Water litres** are calculated live exactly like `processRound_` does: for each tank with an "after" level,
+  `max(0, after − before)` with an empty "before" meaning `empty`.
+- **No state library**: a 40-line store with `useSyncExternalStore`. No icon library: icons are glyphs from two small fonts in `assets/fonts`
+  (a subset of Phosphor), shown by `Icon.tsx`. Text uses Geist from the same folder. Both load at start-up, so
+  changing them needs no new native build.
+- **Look**: colours, corner sizes and font names live in `theme.ts`. Use `fontFamily: F.…` instead of `fontWeight`.
+  Amber is eggs, green is feed, blue is water, everywhere.
+- **Editing a waiting round** is blocked while that round is in flight, and the DB update is `WHERE stored = 0`, so a
+  round the server already has can't be changed or deleted.
 
-   ```bash
-   npm install
-   ```
+## File tree
 
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
-
-```bash
-npm run reset-project
+```
+app.json, eas.json, package.json, tsconfig.json
+src/app/
+  _layout.tsx            root stack: open DB, load cached config, start sync triggers
+  (tabs)/_layout.tsx     the three tabs, with the floating tab bar
+  (tabs)/index.tsx       New round (home)
+  (tabs)/history.tsx     eggs of the last 7 days, rounds by day (pull to send)
+  (tabs)/settings.tsx    URL, token, Test connection, Refresh lists, Send now, versions
+  round/[id].tsx         round detail; edit / delete / send again
+src/
+  api.ts                 GET config, POST round, error classes (retryable vs refused)
+  config.ts              config types, validation, SQLite cache, refresh
+  db.ts                  SQLite schema + queue / kv queries
+  draft.ts               draft autosave
+  queue.ts               save / edit / delete / retry rounds
+  round.ts               form values ⇄ answers, water calc, validation, summary
+  settings.ts            URL + token in SecureStore
+  store.ts               tiny global store
+  sync.ts                send loop, backoff, NetInfo + AppState triggers
+  theme.ts               colours, spacing, corner sizes, fonts
+  totals.ts, day.ts      egg / feed / water totals and day names, for display only
+  components/
+    form:    RoundForm Section DayStrip Stepper ChipSelect LevelPicker (tank) CellGrid
+    rounds:  RoundAnswers Metrics EggWeek StatePill
+    shared:  ui (header, buttons, fields) Icon Dialog TabBar StatusBanner
+assets/fonts/            Geist (OFL) and the icon fonts (Phosphor, MIT)
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+## Run it
 
-### Other setup steps
+This app lives in the `poultry-activity-logger` Expo project (package `com.beefypy.poultryactivitylogger`).
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+```bash
+npm install
+npx expo run:android             # after adding a native library or changing native settings in app.json
+npx expo start --dev-client      # every other time
+npx tsc --noEmit                 # type check
+```
 
-## Learn more
+`android/` is generated and git-ignored, but on this PC it holds a hand-made `local.properties` that the Windows build
+needs. Don't delete it or run `prebuild --clean`.
 
-To learn more about developing your project with Expo, look at the following resources:
+### Internal APK
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+```bash
+npx eas-cli@latest build --profile preview --platform android
+```
 
-## Join the community
+Bump `expo.version` in `app.json` for each new APK installed over an old one.
 
-Join our community of developers creating universal apps.
+### Backend checklist (no code changes)
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+1. In Apps Script run `setupApp` once; copy `APP_TOKEN` from the log.
+2. Deploy → New deployment → Web app, Execute as **Me**, Who has access **Anyone**. Copy the `/exec` URL.
+3. In the app: Settings → paste URL and token → **Test connection**. That saves both and caches the lists.
+
+## Test plan
+
+Run these on the phone with the preview APK (or the dev build). Keep the Rounds sheet open on the PC.
+
+| # | Test | Steps | Expected |
+|---|---|---|---|
+| 1 | First launch offline | Fresh install, airplane mode on, open app | "No lists yet" + offline banner. After Test connection online once, the form works in airplane mode, also after a restart. |
+| 2 | Airplane mode | Airplane on. Save 2 rounds. Kill the app. Reboot the phone. Open the app | Both rounds in History as "Waiting", header shows "2 waiting". Airplane off → both sent within seconds, oldest first; Rounds sheet has 2 rows, Daily Log updated. |
+| 3 | Draft survives a crash | Fill half a round, swipe the app away (or `adb shell am force-stop com.beefypy.poultryactivitylogger`) | Reopen: the half round is still there. |
+| 4 | Kill during a send | Save a round online, kill the app within ~1 s (Apps Script takes several seconds) | On reopen it is sent (again). The sheet has **one** row for that ID; History shows "Sent" (status may read "Done …" from the duplicate answer). |
+| 5 | Duplicate send | Open a sent round's ID; in Apps Script, POST the same body twice (or use test 4) | Second answer has `duplicate: true`; app shows "Sent"; no second row. |
+| 6 | Bad token | Settings → change one character of the token → Save. Save a round online | Round stays "Waiting", red banner "Server refused the token". Fix the token → Test connection → round is sent. |
+| 7 | Bad URL / wrong access | Use a `/dev` URL or a deployment with access "Only myself" | Test connection shows "not JSON (got a web page…)"; rounds stay waiting with that as last error. |
+| 8 | Network drops mid-send | Start a send, turn Wi-Fi off right away | Round stays waiting with "No connection"/"Timed out"; resent when Wi-Fi is back (NetInfo trigger). |
+| 9 | Server processing error | Make processRound_ fail (e.g. temporarily rename the Revenue sheet) and save a round with Home use | Round shows "Server error" with the `ERROR: …` text, read-only. Rename back, clear the Processed cell, wait for `processRounds`, then "Check status again" → "Sent". |
+| 10 | Edit / delete waiting | In airplane mode save a round, open it, Edit, change eggs, Save; save another and Delete it | History shows the change; deleted one is gone; only the edited round reaches the sheet. |
+| 11 | ml warning | Pick "330 ml" and type 250 scoops | Inline warning "looks like ml?" and a confirm on Save. |
+| 12 | Water calc | Top: before 1st, after 2nd; Middle: after 1st | Shows 3.1 L (1.0 + 2.1), same as the Daily Log note "≈ 3.1 L from the tank table". |
