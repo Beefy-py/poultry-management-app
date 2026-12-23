@@ -4,7 +4,7 @@
     "slug": "poultry-activity-logger",
     "version": "1.0.0",
     "runtimeVersion": {
-      "policy": "appVersion"
+      "policy": "fingerprint"
     },
     "updates": {
       "url": "https://u.expo.dev/cd603fe6-00f4-4b0b-b0bb-331dc561c864"

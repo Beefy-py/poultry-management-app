@@ -42,6 +42,8 @@ when there is a connection.
 app.json               the production app
 app.config.js          turns it into the dev app unless APP_VARIANT=production
 eas.json, package.json, tsconfig.json
+fingerprint.config.js  what counts as a native change
+.eas/workflows/        what Expo runs on a push to main
 src/app/
   _layout.tsx            root stack: open DB, load cached config, start sync triggers
   (tabs)/_layout.tsx     the three tabs, with the floating tab bar
@@ -93,32 +95,34 @@ npx tsc --noEmit                 # type check
 needs. Don't delete it or run `prebuild --clean`. It holds the dev app, so native changes in the config must also be
 made there; EAS makes its own copy from the config.
 
-### Internal APK
+### Branches and releases
 
-```bash
-npx eas-cli@latest build --profile production --platform android
-```
+Work on `dev`. Every push to `main` goes to the real app, through `.eas/workflows/deploy-main.yml` on Expo's servers:
 
-Bump `expo.version` in `app.json` for each new APK installed over an old one.
+- **only app code changed** → an over-the-air update to the installed app;
+- **something native changed** (a native library, the Expo version, the app name, icon, splash, permissions) → a new
+  production APK. Install it from its page under Builds on expo.dev; it goes over the old one and keeps the rounds.
+
+Expo compares a fingerprint of everything native to decide. The same fingerprint is the build's runtime version, so an
+installed app never gets code that needs a newer build. It gets no more updates either until the new APK is installed.
+
+Pushes that only change Markdown, the Apps Script or editor settings do nothing. To skip one push, put `[eas skip]` in
+the commit message. To run it by hand: `npx eas-cli@latest workflow:run deploy-main.yml --ref main`.
 
 ### Updates without a new install
 
 `expo-updates` lets an installed app fetch new code by itself. The app looks for an update when it starts, downloads it
 in the background and uses it the next time it starts, so an update never slows down opening the app offline.
 
+Pushing to `main` sends them to the production app. For the dev app:
+
 ```bash
-npm run update:main              # production app, channel "main"
 npm run update:dev               # channel "dev"; open it in the dev app from its Extensions tab
 ```
 
-This covers changes in `src/` and `assets/fonts`. These need a new build instead:
-
-- a library with native code was added, removed or upgraded (an Expo SDK upgrade counts);
-- the app name, icon, splash, permissions or anything else native in `app.json` / `app.config.js` changed.
-
-For those, bump `expo.version` first. An app only takes updates made for its own version, so the bump keeps new code away
-from old builds that can't run it. In the local `android/` folder, bump `versionName` in `app/build.gradle` and
-`expo_runtime_version` in `app/src/main/res/values/strings.xml` to the same number.
+The dev app only takes updates made for its own `expo.version`. After a native change, bump `expo.version` and rebuild it.
+In the local `android/` folder, bump `versionName` in `app/build.gradle` and `expo_runtime_version` in
+`app/src/main/res/values/strings.xml` to the same number.
 
 ### Backend checklist (no code changes)
 
