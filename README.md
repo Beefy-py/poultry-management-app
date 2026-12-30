@@ -128,11 +128,14 @@ the commit message. To run it by hand: `npx eas-cli@latest workflow:run deploy-m
 `expo-updates` lets an installed app fetch new code by itself. The app looks for an update when it starts, downloads it
 in the background and uses it the next time it starts, so an update never slows down opening the app offline.
 
-Pushing to `main` sends them to the production app. For the dev app:
+Pushing to `main` sends them to the production app. To send one by hand:
 
 ```bash
+npm run update:main              # production app; run it on the main branch
 npm run update:dev               # channel "dev"; open it in the dev app from its Extensions tab
 ```
+
+`update:main` stops without sending anything when no finished production build can run the code.
 
 The dev app only takes updates made for its own `expo.version`. After a native change, bump `expo.version` and rebuild it.
 In the local `android/` folder, bump `versionName` in `app/build.gradle` and `expo_runtime_version` in
