@@ -1,8 +1,8 @@
 // The round form, built from the server config. Used by "New round" and by editing a waiting round.
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import type { Config, FeedLine } from '../config';
-import { countWarning, type FormValues, nowHHMM, toNumber, waterFromLevels } from '../round';
+import { type Config, type FeedLine, isExtraFeed } from '../config';
+import { countWarning, FEED_FIELDS, feedAdded, type FormValues, nowHHMM, toNumber, waterFromLevels } from '../round';
 import { C, F, R, S } from '../theme';
 import { short, totals } from '../totals';
 import { CellGrid } from './CellGrid';
@@ -18,7 +18,7 @@ import { Button, Input } from './ui';
 type Props = {
   cfg: Config;
   values: FormValues;
-  set: (field: string, value: string | string[]) => void;
+  set: (field: string, value: string | string[] | undefined) => void; // undefined takes the field off the form
   errorFields?: Set<string>;
 };
 
@@ -55,9 +55,32 @@ export function RoundForm({ cfg, values: v, set, errorFields }: Props) {
       </Section>
 
       <Section title="Feed" icon="grains" tone="feed" hint={sum.feedL ? `${short(sum.feedL)} L` : ''}>
-        {cfg.feedLines.map((l) => (
-          <FeedCard key={l.short} cfg={cfg} line={l} values={v} set={set} bad={bad(`${l.short} Count`)} />
-        ))}
+        {cfg.feedLines.filter((l) => !isExtraFeed(cfg, l)).map((l) => {
+          const extras = cfg.feedLines.filter((x) => x.batch === l.batch && isExtraFeed(cfg, x));
+          const free = extras.find((x) => !feedAdded(v, x.short));
+          const card = (x: FeedLine, title: string, onRemove?: () => void) => (
+            <FeedCard key={x.short} cfg={cfg} line={x} title={title} values={v} set={set} onRemove={onRemove}
+              bad={bad(`${x.short} Count`)} badFeed={bad(`${x.short} Feed`)} />
+          );
+          return (
+            <View key={l.short} style={styles.batch}>
+              {card(l, l.label)}
+              {extras.filter((x) => feedAdded(v, x.short)).map((x) =>
+                card(x, `${l.batch}, second feed`, () => FEED_FIELDS.forEach((f) => set(`${x.short} ${f}`, undefined))))}
+              {free ? (
+                <Pressable style={({ pressed }) => [styles.add, pressed && { opacity: 0.6 }]} accessibilityRole="button"
+                  accessibilityLabel={`Add second feed to ${l.batch}`}
+                  onPress={() => {
+                    set(`${free.short} Feed`, '');
+                    set(`${free.short} Scoop`, str(`${l.short} Scoop`) || (cfg.scoops[0]?.label ?? ''));
+                  }}>
+                  <Icon name="plus" size={15} color={C.text} />
+                  <Text style={styles.addText}>Add second feed</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          );
+        })}
       </Section>
 
       <Section title="Water" icon="drop" tone="water" hint={waterHint}>
@@ -138,20 +161,29 @@ export function RoundForm({ cfg, values: v, set, errorFields }: Props) {
 }
 
 /** One feed line. The feed type rarely changes, so its choices stay folded behind the current one. */
-function FeedCard({ cfg, line: l, values: v, set, bad }: {
-  cfg: Config; line: FeedLine; values: FormValues; set: Props['set']; bad?: boolean;
+function FeedCard({ cfg, line: l, title, values: v, set, onRemove, bad, badFeed }: {
+  cfg: Config; line: FeedLine; title: string; values: FormValues; set: Props['set']; onRemove?: () => void; bad?: boolean; badFeed?: boolean;
 }) {
   const str = (f: string) => (typeof v[f] === 'string' ? (v[f] as string) : '');
   const feed = str(`${l.short} Feed`);
-  const [picking, setPicking] = useState(false);
+  const [picking, setPicking] = useState(!feed); // nothing chosen yet: show the choices at once
   const exact = cfg.scoops.find((s) => s.label === str(`${l.short} Scoop`))?.ml === 0;
   return (
     <Panel>
       <View style={{ gap: S.xs }}>
-        <Text style={styles.name}>{l.label}</Text>
+        <View style={styles.nameRow}>
+          <Text style={styles.name}>{title}</Text>
+          {onRemove ? (
+            <Pressable onPress={onRemove} hitSlop={12} accessibilityRole="button" accessibilityLabel={`Remove ${title}`}
+              style={({ pressed }) => [styles.remove, pressed && { opacity: 0.6 }]}>
+              <Icon name="trash" size={15} color={C.error} />
+              <Text style={styles.removeText}>Remove</Text>
+            </Pressable>
+          ) : null}
+        </View>
         <Pressable onPress={() => setPicking(!picking)} hitSlop={10} accessibilityRole="button" accessibilityState={{ expanded: picking }}
           accessibilityLabel={`${l.label} feed: ${feed || 'none'}`} style={({ pressed }) => [styles.feedRow, pressed && { opacity: 0.6 }]}>
-          <Text style={styles.feed}>{feed || 'Choose feed'}</Text>
+          <Text style={[styles.feed, badFeed && { color: C.error }]}>{feed || 'Choose feed'}</Text>
           <View style={picking ? { transform: [{ rotate: '180deg' }] } : null}>
             <Icon name="caret-down" size={13} color={C.muted} />
           </View>
@@ -214,6 +246,12 @@ const styles = StyleSheet.create({
   time: { fontSize: 28, letterSpacing: -0.8, minHeight: 58, paddingHorizontal: S.md },
   now: { paddingHorizontal: S.lg, height: 34, borderRadius: 17, backgroundColor: C.ink, justifyContent: 'center' },
   nowText: { color: C.onInk, fontSize: 14, fontFamily: F.semibold },
+  batch: { gap: S.sm },
+  add: { flexDirection: 'row', gap: S.sm, alignItems: 'center', justifyContent: 'center', minHeight: 48, borderRadius: R.pill, borderWidth: 1.5, borderColor: C.line },
+  addText: { fontSize: 15, color: C.text, fontFamily: F.semibold },
+  nameRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  remove: { flexDirection: 'row', gap: 6, alignItems: 'center' },
+  removeText: { fontSize: 14, color: C.error, fontFamily: F.semibold },
   feedRow: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start' },
   feed: { fontSize: 15, color: C.muted, fontFamily: F.regular },
   calcRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' },

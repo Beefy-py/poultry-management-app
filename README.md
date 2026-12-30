@@ -1,7 +1,7 @@
 # Poulty Rounds
 
 Offline-first Android app (Expo SDK 58, React Native 0.88, Expo Router, TypeScript) for logging the twice-daily
-poultry round. Rounds are saved to SQLite on the phone first and sent to the existing Google Apps Script web app
+poultry round, plus sales, purchases and owner money. Everything is saved to SQLite on the phone first and sent to the existing Google Apps Script web app
 when there is a connection.
 
 ## Plan (decisions in short)
@@ -26,6 +26,13 @@ when there is a connection.
   that are in `config.fields`.
 - **Draft autosave**: every change is written to SQLite (300 ms debounce) and flushed when the app goes to the
   background. An untouched draft older than 30 minutes gets a fresh date and start time.
+- **Second feed**: feed lines with `extra: true` in the config only show after "Add second feed". They are on the form as soon
+  as one of their fields is in the values. Feed types always come from the config.
+- **Money entries** (sale, expense, CapEx, owner money, mark as paid) have their own table `entries` and go out after the
+  rounds. Before every send the row gets `maybe_stored = 1`. Until the server has answered, such an entry can't be changed or
+  deleted, because the sheet may already have it. The server books an ID once, through its `App Entries` sheet.
+- **Open sales** come with the config and with the answer to every money entry. A sale marked as paid leaves the list at once.
+- **No `money` in the config** (older Apps Script) keeps the money forms closed.
 - **Water litres** are calculated live exactly like `processRound_` does: for each tank with an "after" level,
   `max(0, after − before)` with an empty "before" meaning `empty`.
 - **No state library**: a 40-line store with `useSyncExternalStore`. No icon library: icons are glyphs from two small fonts in `assets/fonts`
@@ -42,18 +49,25 @@ when there is a connection.
 app.json               the production app
 app.config.js          turns it into the dev app unless APP_VARIANT=production
 eas.json, package.json, tsconfig.json
+fingerprint.config.js  what counts as a native change
+.eas/workflows/        what Expo runs on a push to main
 src/app/
   _layout.tsx            root stack: open DB, load cached config, start sync triggers
-  (tabs)/_layout.tsx     the three tabs, with the floating tab bar
+  (tabs)/_layout.tsx     the four tabs, with the floating tab bar
   (tabs)/index.tsx       New round (home)
+  (tabs)/money.tsx       start an entry, open sales, entries of this phone
   (tabs)/history.tsx     eggs of the last 7 days, rounds by day (pull to send)
   (tabs)/settings.tsx    URL, token, Test connection, Refresh lists, Send now, versions
   round/[id].tsx         round detail; edit / delete / send again
+  money/new.tsx          sale, purchase or owner money form
+  money/[id].tsx         money entry detail; edit / delete / send again
 src/
   api.ts                 GET config, POST round, error classes (retryable vs refused)
   config.ts              config types, validation, SQLite cache, refresh
   db.ts                  SQLite schema + queue / kv queries
   draft.ts               draft autosave
+  money.ts               money form values ⇄ data, checks, drafts, texts
+  moneyQueue.ts          save / edit / delete / retry money entries, mark a sale as paid
   queue.ts               save / edit / delete / retry rounds
   round.ts               form values ⇄ answers, water calc, validation, summary
   settings.ts            URL + token in SecureStore
@@ -63,8 +77,10 @@ src/
   totals.ts, day.ts      egg / feed / water totals and day names, for display only
   components/
     form:    RoundForm Section DayStrip Stepper ChipSelect LevelPicker (tank) CellGrid
+    money:   MoneyForm
     rounds:  RoundAnswers Metrics EggWeek StatePill
     shared:  ui (header, buttons, fields) Icon Dialog TabBar StatusBanner
+apps-script/             Code.gs and AppMoney.gs as installed; TestOnCopy.gs is only for a copy of the sheet
 assets/fonts/            Geist (OFL) and the icon fonts (Phosphor, MIT)
 ```
 
@@ -93,34 +109,41 @@ npx tsc --noEmit                 # type check
 needs. Don't delete it or run `prebuild --clean`. It holds the dev app, so native changes in the config must also be
 made there; EAS makes its own copy from the config.
 
-### Internal APK
+### Branches and releases
 
-```bash
-npx eas-cli@latest build --profile production --platform android
-```
+Work on `dev`. Every push to `main` goes to the real app, through `.eas/workflows/deploy-main.yml` on Expo's servers:
 
-Bump `expo.version` in `app.json` for each new APK installed over an old one.
+- **only app code changed** → an over-the-air update to the installed app;
+- **something native changed** (a native library, the Expo version, the app name, icon, splash, permissions) → a new
+  production APK. Install it from its page under Builds on expo.dev; it goes over the old one and keeps the rounds.
+
+Expo compares a fingerprint of everything native to decide. The same fingerprint is the build's runtime version, so an
+installed app never gets code that needs a newer build. It gets no more updates either until the new APK is installed.
+
+Pushes that only change Markdown, the Apps Script or editor settings do nothing. To skip one push, put `[eas skip]` in
+the commit message. To run it by hand: `npx eas-cli@latest workflow:run deploy-main.yml --ref main`.
 
 ### Updates without a new install
 
 `expo-updates` lets an installed app fetch new code by itself. The app looks for an update when it starts, downloads it
 in the background and uses it the next time it starts, so an update never slows down opening the app offline.
 
+Pushing to `main` sends them to the production app. For the dev app:
+
 ```bash
-npm run update:main              # production app, channel "main"
 npm run update:dev               # channel "dev"; open it in the dev app from its Extensions tab
 ```
 
-This covers changes in `src/` and `assets/fonts`. These need a new build instead:
+The dev app only takes updates made for its own `expo.version`. After a native change, bump `expo.version` and rebuild it.
+In the local `android/` folder, bump `versionName` in `app/build.gradle` and `expo_runtime_version` in
+`app/src/main/res/values/strings.xml` to the same number.
 
-- a library with native code was added, removed or upgraded (an Expo SDK upgrade counts);
-- the app name, icon, splash, permissions or anything else native in `app.json` / `app.config.js` changed.
+### Changing the Apps Script
 
-For those, bump `expo.version` first. An app only takes updates made for its own version, so the bump keeps new code away
-from old builds that can't run it. In the local `android/` folder, bump `versionName` in `app/build.gradle` and
-`expo_runtime_version` in `app/src/main/res/values/strings.xml` to the same number.
+Edit `apps-script/`, paste into the Apps Script editor, test on a copy of the sheet with `TestOnCopy.gs`, then
+Deploy → Manage deployments → Edit → Version: New version. That keeps the URL. "New deployment" would make a new URL.
 
-### Backend checklist (no code changes)
+### Backend checklist (first setup)
 
 1. In Apps Script run `setupApp` once; copy `APP_TOKEN` from the log.
 2. Deploy → New deployment → Web app, Execute as **Me**, Who has access **Anyone**. Copy the `/exec` URL.
@@ -144,3 +167,6 @@ Run these on the phone with the production APK (or the dev build). Keep the Roun
 | 10 | Edit / delete waiting | In airplane mode save a round, open it, Edit, change eggs, Save; save another and Delete it | History shows the change; deleted one is gone; only the edited round reaches the sheet. |
 | 11 | ml warning | Pick "330 ml" and type 250 scoops | Inline warning "looks like ml?" and a confirm on Save. |
 | 12 | Water calc | Top: before 1st, after 2nd; Middle: after 1st | Shows 3.1 L (1.0 + 2.1), same as the Daily Log note "≈ 3.1 L from the tank table". |
+| 13 | Second feed | Batch 14 → Add second feed, pick the red label feed, 2 scoops, save | Two Batch 14 feed rows in the Daily Log. After Remove, nothing of it is sent. |
+| 14 | Money offline | Airplane on. Save a sale and a purchase. Kill the app, reopen, airplane off | Both go from "Waiting" to "Sent"; one row each on Revenue and Expenses; Owner Money is right. |
+| 15 | Mark as paid | Save a sale with Paid? No, let it send, then tap Paid on the Money tab | It leaves the list; Paid? on Revenue is Yes. |

@@ -12,7 +12,7 @@ import { StatePill } from '@/components/StatePill';
 import { Button, ScreenHeader } from '@/components/ui';
 import { getRound, type RoundRow } from '@/db';
 import { removeRound, retryRound, saveEditedRound } from '@/queue';
-import { type FormValues, fromAnswers, validate } from '@/round';
+import { type FormValues, fromAnswers, validate, withField } from '@/round';
 import { useAppState } from '@/store';
 import { C, F, R, S } from '@/theme';
 import { dayName } from '@/day';
@@ -32,8 +32,8 @@ export default function RoundDetail() {
 
   useEffect(() => { void getRound(String(id)).then(setRow); }, [id, version]);
 
-  const set = useCallback((f: string, v: string | string[]) => {
-    setEdit((e) => (e ? { ...e, [f]: v } : e));
+  const set = useCallback((f: string, v: string | string[] | undefined) => {
+    setEdit((e) => (e ? withField(e, f, v) : e));
   }, []);
 
   // while editing, the back button goes back to the round instead of leaving it

@@ -18,6 +18,7 @@
     },
     "production": {
       "distribution": "internal",
+      "environment": "production",
       "channel": "main",
       "env": {
         "APP_VARIANT": "production"

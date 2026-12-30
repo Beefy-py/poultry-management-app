@@ -1,7 +1,8 @@
 // Calls to the Google Apps Script web app. Apps Script answers with a 302 to script.googleusercontent.com;
 // React Native's fetch (OkHttp) follows it (POST becomes GET on the redirect, which is what Apps Script expects)
 // and we read JSON from the final response.
-import { type Config, parseConfig } from './config';
+import { type Config, parseConfig, type UnpaidSale } from './config';
+import type { EntryPayload } from './money';
 import type { Credentials } from './settings';
 
 export type RoundPayload = {
@@ -16,6 +17,8 @@ export type PostResult = { ok: true; id: string; status: string; duplicate: bool
 export class RetryableError extends Error {}
 /** No answer at all, so other rounds would fail the same way right now. */
 export class NoAnswerError extends RetryableError {}
+/** The backend does not know money entries yet, so nothing was stored. */
+export class OldBackendError extends RetryableError {}
 /** The server answered { ok: false, error }. Retrying the same request will give the same answer. */
 export class RejectedError extends Error {
   constructor(public serverError: string) {
@@ -73,4 +76,21 @@ export async function postRound(c: Credentials, round: RoundPayload): Promise<Po
   if (!body || typeof body !== 'object') throw new RetryableError('Empty answer');
   if (body.ok !== true) throw new RejectedError(String(body.error ?? 'unknown error'));
   return { ok: true, id: String(body.id ?? round.id), status: String(body.status ?? ''), duplicate: !!body.duplicate };
+}
+
+export async function postEntry(c: Credentials, entry: EntryPayload): Promise<PostResult & { unpaid?: UnpaidSale[] }> {
+  const body = await requestJson(c.url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8', Accept: 'application/json' },
+    body: JSON.stringify({ token: c.token, entry }),
+  });
+  if (!body || typeof body !== 'object') throw new RetryableError('Empty answer');
+  if (body.ok !== true) {
+    if (body.error === 'round.id missing') throw new OldBackendError('The Apps Script is still the old version. Deploy the new one.');
+    throw new RejectedError(String(body.error ?? 'unknown error'));
+  }
+  return {
+    ok: true, id: String(body.id ?? entry.id), status: String(body.status ?? ''), duplicate: !!body.duplicate,
+    unpaid: Array.isArray(body.unpaid) ? body.unpaid : undefined,
+  };
 }

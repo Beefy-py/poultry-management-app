@@ -14,6 +14,7 @@ module.exports = ({ config }) => {
     ...config,
     name: 'Dev Poultry',
     scheme: `${config.scheme}-dev`,
+    runtimeVersion: { policy: 'appVersion' }, // matches the local android/ folder
     icon: devImage('icon'),
     android: {
       ...config.android,

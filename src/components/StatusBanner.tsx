@@ -14,7 +14,7 @@ export function StatusBanner() {
       <View style={[styles.bar, { backgroundColor: C.ink }]}>
         <Icon name="wifi-slash" size={18} color={C.onInk} />
         <Text style={[styles.text, { color: C.onInk }]}>
-          Offline. Rounds are saved on the phone{pending ? ` (${pending} waiting)` : ''}.
+          Offline. Everything is saved on the phone{pending ? ` (${pending} waiting)` : ''}.
         </Text>
       </View>
     );

@@ -79,7 +79,7 @@ export default function Settings() {
   const onSend = () =>
     run('send', async () => {
       await syncNow(true);
-      return 'Send finished. See History for each round.';
+      return 'Send finished. See Money and History for each entry.';
     });
 
   return (

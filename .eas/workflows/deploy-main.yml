@@ -1,0 +1,61 @@
+# Every push to main goes to the real app (Poultry Rounds):
+# - an installed build can run the new code -> over-the-air update
+# - no build can run it, because something native changed -> new production build, to install from its link
+name: Deploy main
+
+on:
+  push:
+    branches: [main]
+    # These files are not part of the app.
+    paths:
+      - '**'
+      - '!**/*.md'
+      - '!Poulty_round_form.gs'
+      - '!.idea/**'
+      - '!.vscode/**'
+      - '!.claude/**'
+  workflow_dispatch: {}
+
+# One run at a time, so an older push can't overtake a newer one.
+concurrency:
+  group: deploy-main
+  cancel_in_progress: false
+
+jobs:
+  fingerprint:
+    name: Check for native changes
+    type: fingerprint
+    environment: production
+    env:
+      APP_VARIANT: production # same as the production profile in eas.json; without it this is the dev app
+
+  find_build:
+    name: Find a matching build
+    type: get-build
+    needs: [fingerprint]
+    params:
+      platform: android
+      profile: production
+      fingerprint_hash: ${{ needs.fingerprint.outputs.android_fingerprint_hash }}
+      wait_for_in_progress: true
+
+  build:
+    name: New production build
+    type: build
+    needs: [find_build]
+    if: ${{ !needs.find_build.outputs.build_id }}
+    params:
+      platform: android
+      profile: production
+
+  update:
+    name: Over-the-air update
+    type: update
+    needs: [find_build]
+    if: ${{ needs.find_build.outputs.build_id }}
+    environment: production
+    env:
+      APP_VARIANT: production
+    params:
+      platform: android
+      channel: main

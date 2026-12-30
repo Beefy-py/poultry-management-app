@@ -1,7 +1,7 @@
 // Round form values ⇄ server answers, plus the live water calculation and the History summary.
 // Form values are keyed by the exact server field names (config.fields), as strings while typing.
 import * as Crypto from 'expo-crypto';
-import type { Config } from './config';
+import { type Config, isExtraFeed } from './config';
 
 export type FormValues = Record<string, string | string[]>;
 
@@ -9,6 +9,7 @@ export type Draft = {
   id: string; // becomes the round id, so saving the same draft twice (e.g. after a crash) stores it once
   values: FormValues;
   openedAt: string; // ISO, when this round was opened
+  v?: number; // 2 = optional second feeds are in the values only when added
   touched: boolean; // false = nothing typed yet (prefills may be refreshed)
 };
 
@@ -58,6 +59,7 @@ export function isNumericField(f: string): boolean {
 export function newValues(cfg: Config, lastScoops: Record<string, string>): FormValues {
   const v: FormValues = { Date: todayStr(), Start: nowHHMM() };
   for (const l of cfg.feedLines) {
+    if (isExtraFeed(cfg, l)) continue; // only there after "Add second feed"
     v[`${l.short} Feed`] = l.defaultFeed;
     const last = lastScoops[l.short];
     v[`${l.short} Scoop`] = last && cfg.scoops.some((s) => s.label === last) ? last : cfg.scoops[0]?.label ?? '';
@@ -67,7 +69,31 @@ export function newValues(cfg: Config, lastScoops: Record<string, string>): Form
 }
 
 export function newDraft(cfg: Config, lastScoops: Record<string, string>): Draft {
-  return { id: Crypto.randomUUID(), values: newValues(cfg, lastScoops), openedAt: new Date().toISOString(), touched: false };
+  return { id: Crypto.randomUUID(), values: newValues(cfg, lastScoops), openedAt: new Date().toISOString(), v: 2, touched: false };
+}
+
+/** Changes one field; undefined takes it out. */
+export function withField(v: FormValues, field: string, value: string | string[] | undefined): FormValues {
+  if (value !== undefined) return { ...v, [field]: value };
+  const { [field]: _gone, ...rest } = v;
+  return rest;
+}
+
+export const FEED_FIELDS = ['Feed', 'Scoop', 'Count'];
+
+/** An optional second feed is on the form as soon as one of its fields is in the values, even an empty one. */
+export function feedAdded(v: FormValues, short: string): boolean {
+  return FEED_FIELDS.some((f) => v[`${short} ${f}`] !== undefined);
+}
+
+/** Drafts from before the second feed was optional always hold its prefilled type and scoop. */
+export function upgradeDraft(cfg: Config, d: Draft): Draft {
+  if (d.v === 2) return d;
+  const values = { ...d.values };
+  for (const l of cfg.feedLines) {
+    if (isExtraFeed(cfg, l) && !values[`${l.short} Count`]) for (const f of FEED_FIELDS) delete values[`${l.short} ${f}`];
+  }
+  return { ...d, values, v: 2 };
 }
 
 /** Form values → the `answers` object for POST. Empty fields are left out. */
@@ -147,6 +173,9 @@ export function validate(cfg: Config, v: FormValues): { errors: Warning[]; warni
   for (const l of cfg.feedLines) {
     const w = countWarning(cfg, v, l.short);
     if (w) warnings.push({ field: `${l.short} Count`, text: `${l.label}: ${w}` });
+    if (toNumber(v[`${l.short} Count`] as string) && !v[`${l.short} Feed`]) {
+      errors.push({ field: `${l.short} Feed`, text: `${l.label}: choose the feed type` });
+    }
   }
   const a = toAnswers(cfg, v);
   const meaningful = Object.keys(a).filter((k) => !['Date', 'Start', 'End'].includes(k));

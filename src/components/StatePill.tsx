@@ -1,6 +1,6 @@
-// Status label for a queued round: Waiting / Sending… / Sent / Server error / Refused.
+// Status label for a queued round or money entry: Waiting / Sending… / Sent / Server error / Refused.
 import { StyleSheet, Text, View } from 'react-native';
-import type { RoundRow } from '../db';
+import type { RoundState } from '../db';
 import { C, F, S } from '../theme';
 import { Icon, type IconName } from './Icon';
 
@@ -13,7 +13,7 @@ export function Pill({ text, icon, bg, fg }: { text: string; icon?: IconName; bg
   );
 }
 
-export function StatePill({ row, sending }: { row: RoundRow; sending?: boolean }) {
+export function StatePill({ row, sending }: { row: { state: RoundState; stored: boolean }; sending?: boolean }) {
   if (sending) return <Pill text="Sending…" icon="paper-plane-tilt" bg={C.warnBg} fg={C.warn} />;
   if (row.state === 'sent') return <Pill text="Sent" icon="check-circle" bg={C.okBg} fg={C.ok} />;
   if (row.state === 'error') return <Pill text={row.stored ? 'Server error' : 'Refused'} icon="warning" bg={C.errorBg} fg={C.error} />;

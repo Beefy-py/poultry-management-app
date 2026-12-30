@@ -22,6 +22,10 @@ const fill = {
   'plugs-connected': 0xeb5a,
   'device-mobile': 0xe1e0,
   'list-checks': 0xeadc,
+  'wallet': 0xe68a,
+  'coins': 0xe78e,
+  'receipt': 0xe3ec,
+  'hand-coins': 0xea8c,
 } as const;
 const bold = {
   'plus': 0xe3d4,

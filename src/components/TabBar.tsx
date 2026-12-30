@@ -7,14 +7,21 @@ import { useAppState } from '../store';
 import { C, F, S } from '../theme';
 import { Icon, type IconName } from './Icon';
 
-const ICONS: Record<string, IconName> = { index: 'plus-circle', history: 'clock-counter-clockwise', settings: 'gear-six' };
+const ICONS: Record<string, IconName> = { index: 'plus-circle', money: 'wallet', history: 'clock-counter-clockwise', settings: 'gear-six' };
 const CLOSED = 60;
 const OPEN = 138;
 
 export function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
-  const waiting = useAppState((s) => s.pending);
+  const pending = useAppState((s) => s.pending);
   const errors = useAppState((s) => s.errors);
+  const moneyPending = useAppState((s) => s.moneyPending);
+  const moneyErrors = useAppState((s) => s.moneyErrors);
+  const dotOf = (e: number, w: number) => (e ? '#FF6B5E' : w ? C.egg : null);
+  const dots: Record<string, string | null> = {
+    history: dotOf(errors - moneyErrors, pending - moneyPending),
+    money: dotOf(moneyErrors, moneyPending),
+  };
   const [typing, setTyping] = useState(false);
 
   useEffect(() => {
@@ -36,7 +43,7 @@ export function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTab
               title={title}
               icon={ICONS[route.name] ?? 'plus-circle'}
               active={active}
-              dot={route.name === 'history' && !active ? (errors ? '#FF6B5E' : waiting ? C.egg : null) : null}
+              dot={active ? null : dots[route.name] ?? null}
               onPress={() => {
                 const e = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
                 if (!active && !e.defaultPrevented) navigateToTab(route.key);

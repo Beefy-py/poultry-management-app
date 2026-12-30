@@ -1,13 +1,13 @@
-// Sends queued rounds to the server, oldest first, one at a time.
-// Safe to retry at any point: a round keeps its id forever and the server ignores an id it already has
-// (answers "duplicate": true, which counts as sent). If the app is killed mid-send, the round is still
+// Sends queued rounds, then money entries, oldest first, one at a time.
+// Safe to retry at any point: each keeps its id forever and the server ignores an id it already has
+// (answers "duplicate": true, which counts as sent). If the app is killed mid-send, it is still
 // "pending" and simply goes again on the next start.
 import { AppState as RNAppState } from 'react-native';
 import NetInfo, { type NetInfoState } from '@react-native-community/netinfo';
-import { NoAnswerError, postRound, RejectedError } from './api';
-import { refreshConfig } from './config';
+import { NoAnswerError, OldBackendError, postEntry, postRound, type PostResult, RejectedError } from './api';
+import { refreshConfig, updateUnpaid } from './config';
 import * as db from './db';
-import { getCredentials } from './settings';
+import { type Credentials, getCredentials } from './settings';
 import { getState, setState } from './store';
 
 const BACKOFF_MS = [5_000, 15_000, 30_000, 60_000, 2 * 60_000, 5 * 60_000, 10 * 60_000]; // last value repeats
@@ -20,7 +20,7 @@ let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
 export async function refreshCounts(): Promise<void> {
   const c = await db.queueCounts();
-  setState({ pending: c.pending, errors: c.errors, queueVersion: getState().queueVersion + 1 });
+  setState({ ...c, queueVersion: getState().queueVersion + 1 });
 }
 
 function isOnline(s: NetInfoState): boolean {
@@ -28,8 +28,48 @@ function isOnline(s: NetInfoState): boolean {
   return s.isConnected !== false && s.isInternetReachable !== false;
 }
 
+/** How the loop below handles one kind of queued thing. */
+type Queue = {
+  ids: () => Promise<string[]>;
+  /** Sends one and stores the answer. Does nothing when it was deleted in the meantime. */
+  send: (creds: Credentials, id: string) => Promise<void>;
+  /** The server refused it; it can be changed and sent again. */
+  refused: (id: string, error: string) => Promise<void>;
+  /** It stays waiting. answered: the server certainly stored nothing on this try. */
+  later: (id: string, error: string, answered: boolean) => Promise<void>;
+};
+
+const statusOf = (r: PostResult) => r.status || (r.duplicate ? 'Already stored' : 'Stored, waiting to be processed');
+
+const rounds: Queue = {
+  ids: db.pendingIds,
+  send: async (creds, id) => {
+    const r = await db.getRound(id);
+    if (r?.state !== 'pending') return;
+    const res = await postRound(creds, r.payload);
+    await db.markSent(id, statusOf(res), /^ERROR/i.test(res.status));
+  },
+  refused: db.markRejected,
+  later: db.markRetry,
+};
+
+let maybeBefore = false; // had an earlier try of the entry in flight already gone without an answer?
+const entries: Queue = {
+  ids: db.pendingEntryIds,
+  send: async (creds, id) => {
+    const r = await db.takeEntry(id);
+    if (!r) return;
+    maybeBefore = r.maybeStored;
+    const res = await postEntry(creds, r.payload);
+    await db.markEntrySent(id, statusOf(res), /^ERROR/i.test(res.status));
+    if (res.unpaid) await updateUnpaid(getState().config, res.unpaid).catch(() => {});
+  },
+  refused: db.markEntryRejected,
+  later: (id, error, answered) => db.markEntryRetry(id, error, answered ? maybeBefore : true),
+};
+
 /**
- * Sends every waiting round, oldest first. force = also try when the server refused the token earlier ("Send now").
+ * Sends everything that waits, oldest first. force = also try when the server refused the token earlier ("Send now").
  * Never throws; problems end up on the rounds (lastError) or in store.syncIssue.
  */
 export async function syncNow(force = false): Promise<void> {
@@ -56,34 +96,30 @@ export async function syncNow(force = false): Promise<void> {
     if (!isOnline(net)) return;
 
     setState({ syncIssue: null });
-    for (const id of await db.pendingIds()) {
-      setState({ sendingId: id }); // locks editing before the payload is read
-      try {
-        const r = await db.getRound(id);
-        if (r?.state !== 'pending') continue; // deleted in the meantime
+    all: for (const q of [rounds, entries]) {
+      for (const id of await q.ids()) {
+        setState({ sendingId: id }); // locks editing before the payload is read
         try {
-          const res = await postRound(creds, r.payload);
-          const status = res.status || (res.duplicate ? 'Already stored' : 'Stored, waiting to be processed');
-          await db.markSent(id, status, /^ERROR/i.test(res.status));
+          await q.send(creds, id);
         } catch (e) {
           if (e instanceof RejectedError) {
             if (e.isBadToken) {
-              // Not this round's fault: keep it pending and stop until the token is fixed.
-              await db.markRetry(id, `Server: ${e.serverError}`);
+              // Not this entry's fault: keep it waiting and stop until the token is fixed.
+              await q.later(id, `Server: ${e.serverError}`, true);
               setState({ syncIssue: `Server refused the token. Check Settings.` });
               retry = false;
-              break;
+              break all;
             }
-            await db.markRejected(id, `Server: ${e.serverError}`);
+            await q.refused(id, `Server: ${e.serverError}`);
           } else {
-            await db.markRetry(id, String((e as Error)?.message ?? e));
+            await q.later(id, String((e as Error)?.message ?? e), e instanceof OldBackendError);
             retry = true;
-            if (e instanceof NoAnswerError) break; // the network is down; the rest would fail the same way
+            if (e instanceof NoAnswerError) break all; // the network is down; the rest would fail the same way
           }
+        } finally {
+          setState({ sendingId: null });
+          await refreshCounts();
         }
-      } finally {
-        setState({ sendingId: null });
-        await refreshCounts();
       }
     }
     setState({ lastSyncAt: new Date().toISOString() });

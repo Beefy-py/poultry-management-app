@@ -9,7 +9,7 @@ import { StatusBanner, WaitingBadge } from '@/components/StatusBanner';
 import { Button, IconTile, ScreenHeader } from '@/components/ui';
 import { clearDraft, isStale, loadDraft, saveDraft } from '@/draft';
 import { getLastScoops, saveNewRound } from '@/queue';
-import { type Draft, newDraft, validate } from '@/round';
+import { type Draft, newDraft, validate, withField } from '@/round';
 import { getState, useAppState } from '@/store';
 import { C, F, R, S, TAB_BAR_SPACE } from '@/theme';
 
@@ -54,8 +54,8 @@ export default function NewRound() {
     return () => { sub.remove(); flush(); };
   }, [flush, refreshIfStale]);
 
-  const set = useCallback((field: string, value: string | string[]) => {
-    setDraft((d) => (d ? { ...d, touched: true, values: { ...d.values, [field]: value } } : d));
+  const set = useCallback((field: string, value: string | string[] | undefined) => {
+    setDraft((d) => (d ? { ...d, touched: true, values: withField(d.values, field, value) } : d));
     setErrorFields((e) => (e.has(field) ? new Set([...e].filter((x) => x !== field)) : e));
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(flush, 300);

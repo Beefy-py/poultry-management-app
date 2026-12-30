@@ -50,6 +50,8 @@ export default function RootLayout() {
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.bg } }}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="round/[id]" />
+        <Stack.Screen name="money/new" />
+        <Stack.Screen name="money/[id]" />
       </Stack>
       <DialogHost />
     </>

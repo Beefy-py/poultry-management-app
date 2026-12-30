@@ -4,10 +4,20 @@ import { kvGet, kvSet } from './db';
 import { getCredentials } from './settings';
 import { setState } from './store';
 
-export type FeedLine = { short: string; label: string; batch: string; defaultFeed: string; waste: boolean };
+export type FeedLine = { short: string; label: string; batch: string; defaultFeed: string; waste: boolean; extra?: boolean };
 export type Scoop = { label: string; ml: number }; // ml 0 = "exact ml" (count is the ml)
 export type TankLevel = { label: string; litres: number };
 export type EggLine = { short: string; label: string; batch: string };
+
+/** A sale on the Revenue sheet that is not paid yet. */
+export type UnpaidSale = {
+  row: number; date: string; item: string; customer: string; quantity: number; srd: number; usd: number; paid: string; notes: string;
+};
+/** Dropdown values of the money sheets, plus the open sales. */
+export type MoneyLists = {
+  revItems: string[]; customers: string[]; expCats: string[]; capexCats: string[]; suppliers: string[]; batches: string[];
+  units: string[]; yesNo: string[]; paidFrom: string[]; movements: string[]; unpaid: UnpaidSale[];
+};
 
 export type Config = {
   ok: true;
@@ -22,6 +32,7 @@ export type Config = {
   eggLines: EggLine[];
   cells: string[];
   fields: string[];
+  money?: MoneyLists | null; // missing on an older backend: the money forms stay closed
 };
 
 const KEY = 'config';
@@ -34,7 +45,14 @@ export function parseConfig(raw: unknown): Config {
   for (const k of arrays) {
     if (!Array.isArray(c[k])) throw new Error(`Config: "${k}" missing`);
   }
-  return c as Config;
+  const lists = ['revItems', 'customers', 'expCats', 'capexCats', 'suppliers', 'batches', 'units', 'yesNo', 'paidFrom', 'movements', 'unpaid'] as const;
+  const m = c.money;
+  return { ...c, money: m && lists.every((k) => Array.isArray(m[k])) ? m : null } as Config;
+}
+
+/** An optional second feed. An older backend does not say so; there it is any later line of the same batch. */
+export function isExtraFeed(cfg: Config, l: FeedLine): boolean {
+  return l.extra ?? cfg.feedLines.findIndex((x) => x.batch === l.batch) < cfg.feedLines.indexOf(l);
 }
 
 export async function loadCachedConfig(): Promise<Config | null> {
@@ -61,4 +79,9 @@ export async function refreshConfig(): Promise<Config> {
   const cfg = await fetchConfig(creds);
   await saveConfig(cfg);
   return cfg;
+}
+
+/** The open sales come back with every booked money entry, so the list is right without another request. */
+export async function updateUnpaid(cfg: Config | null, unpaid: UnpaidSale[]): Promise<void> {
+  if (cfg?.money) await saveConfig({ ...cfg, money: { ...cfg.money, unpaid } });
 }
