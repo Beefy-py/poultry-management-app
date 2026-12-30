@@ -11,6 +11,7 @@ on:
       - '**'
       - '!**/*.md'
       - '!Poulty_round_form.gs'
+      - '!apps-script/**'
       - '!.idea/**'
       - '!.vscode/**'
       - '!.claude/**'
